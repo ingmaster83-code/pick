@@ -1,3 +1,7 @@
+{% if page.single %}
+{% include cards.html %}
+<p class="price-note">순위·가격·배송 정보는 {{ page.price_date }} 기준이며 바뀔 수 있습니다.</p>
+{% else %}
 <h2>비교해 볼 상품</h2>
 <div class="table-wrap">
 <table class="compare">
@@ -15,16 +19,5 @@
 </div>
 <p class="price-note">가격과 배송 정보는 {{ page.price_date }} 기준이며 바뀔 수 있습니다. 구매 전 쿠팡에서 확인하세요.</p>
 
-{% for p in page.products %}
-<section class="product-card" id="product-{{ forloop.index }}">
-  <a class="product-img" href="{{ p.url | escape }}" target="_blank" rel="sponsored nofollow noopener">
-    <img src="{{ p.image | escape }}" alt="{{ p.name | escape }}" loading="lazy">
-  </a>
-  <div class="product-info">
-    <h3>{{ p.name | escape }}</h3>
-    <p>{{ p.comment | escape }}</p>
-    {% if p.price > 0 %}<p class="product-price">{% include won.html n=p.price %}</p>{% endif %}
-    <a class="cta-btn" href="{{ p.url | escape }}" target="_blank" rel="sponsored nofollow noopener">쿠팡에서 가격 확인 →</a>
-  </div>
-</section>
-{% endfor %}
+{% include cards.html %}
+{% endif %}

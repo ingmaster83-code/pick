@@ -11,6 +11,7 @@ layout: default
 <ul class="post-list">
   {% for post in paginator.posts %}
   <li class="post-card">
+    {% if post.badge %}<span class="badge">{{ post.badge }}</span>{% endif %}
     <h2><a href="{{ post.url | relative_url }}">{{ post.title }}</a></h2>
     <div class="post-meta">
       <time datetime="{{ post.date | date_to_xmlschema }}">{{ post.date | date: "%Y년 %m월 %d일" }}</time>

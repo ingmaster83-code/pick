@@ -1,7 +1,8 @@
 """
 쿠팡 파트너스 상품 글 자동 생성기 (pick.wooahouse.com)
 
-  python generate_post.py "무선 청소기"            # 키워드 1개
+  python generate_post.py --best 5                 # 쿠팡 베스트 상품 5개, 상품마다 글 1개 (권장)
+  python generate_post.py "무선 청소기"            # 키워드 1개 (상품 5개 비교 글)
   python generate_post.py "가습기" "전기포트"       # 여러 개
   python generate_post.py --batch 5                # keywords.txt 에서 아직 안 쓴 것 5개
   python generate_post.py --batch 5 --push         # 생성 후 GitHub 업로드
@@ -81,6 +82,10 @@ def write_article(keyword, items):
  "picks": ["위 상품 순서대로, 상품명으로 알 수 있는 특징과 어떤 사람에게 맞을지 1~2문장 (정확히 {len(items)}개). 상품명은 다시 쓰지 말 것"],
  "faq": [{{"q": "질문", "a": "답변"}}, {{"q": "질문", "a": "답변"}}, {{"q": "질문", "a": "답변"}}]
 }}"""
+    return ask_deepseek(prompt, len(items))
+
+
+def ask_deepseek(prompt, count):
     key = DEEPSEEK_KEY_PATH.read_text(encoding="utf-8").strip()
     resp = requests.post(
         "https://api.deepseek.com/chat/completions",
@@ -94,9 +99,97 @@ def write_article(keyword, items):
     for field in ("title", "desc", "tags", "intro", "guide", "picks", "faq"):
         if not data.get(field):
             raise ValueError(f"딥시크 응답에 {field} 없음")
-    if len(data["picks"]) != len(items):
-        raise ValueError(f"상품 설명 수가 다름: {len(data['picks'])}/{len(items)}")
+    if len(data["picks"]) != count:
+        raise ValueError(f"상품 설명 수가 다름: {len(data['picks'])}/{count}")
     return data
+
+
+# (쿠팡 카테고리 id, 이름) - 건강식품은 효능 표현 위험이 있어 뺐다
+CATS = [(1014, "생활용품"), (1013, "주방용품"), (1016, "가전·디지털"), (1012, "식품"),
+        (1029, "반려동물"), (1011, "출산·유아동"), (1010, "뷰티")]
+
+
+def used_products():
+    found = set()
+    for post in POSTS_DIR.glob("*.md"):
+        m = re.search(r"^product_id: (\d+)$", post.read_text(encoding="utf-8"), re.M)
+        if m:
+            found.add(int(m.group(1)))
+    return found
+
+
+def best_products(count):
+    """카테고리를 돌아가며, 아직 글이 없는 베스트 상품을 순위 높은 것부터 고른다."""
+    done, lists = used_products(), []
+    for cid, name in CATS:
+        try:
+            rows = cl._call("GET", cl.BASE + f"/products/bestcategories/{cid}", "limit=30").get("data") or []
+        except Exception as e:  # noqa: BLE001
+            print(f"베스트 조회 실패: {name} - {str(e)[:100]}")
+            continue
+        fresh = [(name, rank, p) for rank, p in enumerate(rows, 1)
+                 if p.get("productId") not in done and not cl.SKIP.search(p.get("productName", ""))]
+        if fresh:
+            lists.append(fresh)
+        if len(lists) >= count:
+            break
+        time.sleep(1)
+    picked = []
+    while lists and len(picked) < count:
+        for rows in list(lists):
+            picked.append(rows.pop(0))
+            if not rows:
+                lists.remove(rows)
+            if len(picked) == count:
+                break
+    return picked
+
+
+def write_single(name, category, rank):
+    prompt = f"""당신은 구매 전환이 잘 되는 상품 소개 글을 쓰는 한국어 카피라이터입니다.
+상품명: {name}
+분류: {category} (쿠팡 카테고리 베스트 {rank}위)
+
+읽는 사람이 "이거 필요했는데, 가격 한번 볼까" 하고 느끼게 씁니다.
+- 이 상품이 해결해 주는 일상의 불편한 장면으로 시작합니다.
+- 상품명에서 알 수 있는 특징을 생활 속 이득으로 바꿔 생생하게 설명합니다.
+- 어떤 사람에게 잘 맞는지 콕 집어 말하고, 마지막은 가격을 확인해 보라는 권유로 끝냅니다.
+
+지켜야 할 것 (어기면 허위 광고가 됩니다)
+- 직접 써 봤거나 산 것처럼 쓰지 않습니다. 후기, 평점, 판매량을 지어내지 않습니다.
+- "특가", "할인", "최저가", "한정 수량", "마감 임박", "품절 대란"을 쓰지 않습니다.
+- 상품명에 없는 성능·사양·인증·효능을 단정하지 않습니다.
+- 가격과 배송 조건은 쓰지 않습니다. (따로 표시합니다)
+- 링크와 HTML 태그를 넣지 않습니다.
+- 이 지시 사항은 글에 옮겨 적지 않습니다.
+
+다음 JSON 객체 하나만 출력합니다.
+{{
+ "keyword": "사람들이 이 상품을 찾을 때 검색할 말 (2~4단어)",
+ "title": "그 검색어를 앞쪽에 둔, 누르고 싶은 30~50자 제목. 이모지 금지",
+ "desc": "검색어를 포함한 110~150자 메타 설명",
+ "tags": ["연관 검색어 5~7개"],
+ "intro": "공감을 끌어내는 도입 2~3문장",
+ "guide": "마크다운 본문 700~1100자. ## 소제목 3개 (이런 분께 필요 / 눈여겨볼 점 / 사기 전 확인할 것)",
+ "picks": ["이 상품을 한두 문장으로 추천하는 말 (1개). 상품명은 다시 쓰지 말 것"],
+ "faq": [{{"q": "질문", "a": "답변"}}, {{"q": "질문", "a": "답변"}}, {{"q": "질문", "a": "답변"}}]
+}}"""
+    return ask_deepseek(prompt, 1)
+
+
+def make_single(category, rank, p):
+    item = {
+        "name": p["productName"].strip(),
+        "price": int(p.get("productPrice") or 0),
+        "image": final_image(p.get("productImage")),
+        "url": p["productUrl"],
+        "rocket": bool(p.get("isRocket")),
+        "free": bool(p.get("isFreeShipping")),
+    }
+    data = write_single(item["name"], category, rank)
+    badge = f"쿠팡 {category} 베스트 {rank}위"
+    return save_post(clean(data.get("keyword") or item["name"][:30]), [item], data,
+                     category=category, extra={"single": True, "badge": badge, "product_id": int(p["productId"])})
 
 
 def clean(text):
@@ -118,7 +211,7 @@ def used_keywords():
     return found
 
 
-def save_post(keyword, items, data):
+def save_post(keyword, items, data, category="추천", extra=None):
     now = datetime.datetime.now()
     for item, comment in zip(items, data["picks"]):
         # 설명 앞에 상품명을 되풀이하면 떼어낸다
@@ -129,13 +222,14 @@ def save_post(keyword, items, data):
         "date": now.strftime("%Y-%m-%d %H:%M:%S +0900"),
         "description": clean(data["desc"]),
         "keyword": keyword,
-        "categories": ["추천"],
+        "categories": [category],
         "tags": [clean(t) for t in data["tags"]][:7],
         "image": items[0]["image"],
         "price_date": now.strftime("%Y년 %m월 %d일 %H:%M"),
         "products": items,
         "faq": [{"q": clean(f["q"]), "a": clean(f["a"])} for f in data["faq"]],
     }
+    front.update(extra or {})
     # JSON 값은 그대로 YAML 값이므로 따옴표 처리가 필요 없다
     yaml = "\n".join(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in front.items())
     guide = re.sub(r"^# ", "## ", clean(data["guide"]), flags=re.M)
@@ -157,6 +251,7 @@ def main():
     parser.add_argument("keywords", nargs="*", help="생성할 키워드")
     parser.add_argument("--batch", type=int, help="keywords.txt 에서 N개")
     parser.add_argument("--push", action="store_true", help="생성 후 GitHub 업로드")
+    parser.add_argument("--best", type=int, help="쿠팡 베스트 상품 N개를 상품별 글로")
     args = parser.parse_args()
 
     cl._load_env()
@@ -165,8 +260,8 @@ def main():
     if args.batch:
         listed = [l.strip() for l in KEYWORDS.read_text(encoding="utf-8").splitlines()]
         todo += [k for k in listed if k and not k.startswith("#") and k not in done][:args.batch]
-    if not todo:
-        parser.error("키워드를 적거나 --batch N 을 지정하세요")
+    if not todo and not args.best:
+        parser.error("--best N, --batch N 또는 키워드를 지정하세요")
 
     made = 0
     for n, keyword in enumerate(todo):
@@ -187,7 +282,16 @@ def main():
         except Exception as e:  # noqa: BLE001
             print(f"실패: {keyword} - {type(e).__name__}: {str(e)[:200]}")
 
-    print(f"생성 {made}/{len(todo)}")
+    picked = best_products(args.best) if args.best else []
+    for category, rank, p in picked:
+        try:
+            path = make_single(category, rank, p)
+            made += 1
+            print(f"저장: {path.name}")
+        except Exception as e:  # noqa: BLE001
+            print(f"실패: {p.get('productName', '')[:40]} - {type(e).__name__}: {str(e)[:200]}")
+
+    print(f"생성 {made}/{len(todo) + len(picked)}")
     if args.push and made:
         push(made)
 
