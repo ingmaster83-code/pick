@@ -1,0 +1,51 @@
+name: Write one post
+
+on:
+  schedule:
+    - cron: "7 * * * *"   # 매시 7분 (정각은 GitHub 예약이 많이 밀린다)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: "write-post"
+  cancel-in-progress: false
+
+jobs:
+  write:
+    runs-on: ubuntu-latest
+    env:
+      TZ: Asia/Seoul
+      COUPANG_ACCESS_KEY: ${{ secrets.COUPANG_ACCESS_KEY }}
+      COUPANG_SECRET_KEY: ${{ secrets.COUPANG_SECRET_KEY }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+    steps:
+      - name: Check keys
+        id: keys
+        run: |
+          if [ -n "$COUPANG_ACCESS_KEY" ] && [ -n "$COUPANG_SECRET_KEY" ] && [ -n "$DEEPSEEK_API_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::키(secrets)가 없어 건너뜁니다"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.keys.outputs.ready
+      - uses: actions/setup-python@v5
+        if: steps.keys.outputs.ready
+        with:
+          python-version: "3.12"
+      - name: Write and push
+        if: steps.keys.outputs.ready
+        run: |
+          pip install -q requests
+          git config user.name "pick-bot"
+          git config user.email "pick-bot@users.noreply.github.com"
+          python generate_post.py --best 1 --push
+      # 봇이 올린 커밋은 배포를 자동으로 시작하지 않으므로 직접 부른다
+      - name: Deploy
+        if: steps.keys.outputs.ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run deploy.yml --ref main

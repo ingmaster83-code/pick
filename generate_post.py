@@ -9,12 +9,13 @@
   python generate_post.py --batch 5 --push         # 생성 후 GitHub 업로드
 
 키는 이 저장소에 두지 않는다.
-  쿠팡   : ../wooafamily/.env.local
-  딥시크 : DEEPSEEK_KEY_PATH (블로그 매니저와 같은 파일)
+  GitHub : 저장소 Secrets (.github/workflows/write.yml 이 매시간 실행)
+  PC     : 쿠팡 ../wooafamily/.env.local, 딥시크 DEEPSEEK_KEY_PATH
 """
 import argparse
 import datetime
 import json
+import os
 import re
 import subprocess
 import sys
@@ -29,9 +30,8 @@ POSTS_DIR = BASE_DIR / "_posts"
 KEYWORDS = BASE_DIR / "keywords.txt"
 DEEPSEEK_KEY_PATH = Path(r"C:\개인\개인 프로젝트\blogwriter_new\blogger_seo_bot\config\deepseek_api_key.txt")
 
-sys.path.insert(0, str(BASE_DIR.parent / "wooafamily" / "collect" / "deal"))
-import coupang_links as cl  # noqa: E402  (서명·호출 코드 재사용)
-from coupang_phones import final_image  # noqa: E402
+import coupang as cl
+from coupang import final_image
 
 PER_PRODUCT = 3  # 같은 상품으로 쓰는 글의 최대 수 (검색어·관점을 바꿔 가며)
 ANGLES = ["처음 사는 사람의 고민 해결", "이미 쓰던 것을 바꾸려는 사람", "선물이나 가족용으로 고르는 사람"]
@@ -89,7 +89,7 @@ def write_article(keyword, items):
 
 
 def ask_deepseek(prompt, count):
-    key = DEEPSEEK_KEY_PATH.read_text(encoding="utf-8").strip()
+    key = os.environ.get("DEEPSEEK_API_KEY") or DEEPSEEK_KEY_PATH.read_text(encoding="utf-8").strip()
     resp = requests.post(
         "https://api.deepseek.com/chat/completions",
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
@@ -330,6 +330,8 @@ def main():
     print(f"생성 {made}/{len(todo) + len(picked)}")
     if args.push and made:
         push(made)
+    if not made:
+        sys.exit(1)  # 하나도 못 만들면 실패로 표시
 
 
 if __name__ == "__main__":
