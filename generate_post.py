@@ -19,8 +19,10 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import requests
@@ -33,6 +35,7 @@ DEEPSEEK_KEY_PATH = Path(r"C:\개인\개인 프로젝트\blogwriter_new\blogger_
 import coupang as cl
 from coupang import final_image
 
+SAVE_LOCK = threading.Lock()
 PER_PRODUCT = 3  # 같은 상품으로 쓰는 글의 최대 수 (검색어·관점을 바꿔 가며)
 ANGLES = ["처음 사는 사람의 고민 해결", "이미 쓰던 것을 바꾸려는 사람", "선물이나 가족용으로 고르는 사람"]
 PRODUCTS = 5  # 글 하나에 넣는 상품 수
@@ -130,14 +133,14 @@ def best_products(count):
     history = product_history()
     start = sum(len(v) for v in history.values()) % len(CATS)  # 카테고리를 돌아가며
     order = CATS[start:] + CATS[:start]
-    picked, again = [], []
+    lists, again = [], []
     for cid, name in order:
         try:
             rows = cl._call("GET", cl.BASE + f"/products/bestcategories/{cid}", "limit=30").get("data") or []
         except Exception as e:  # noqa: BLE001
             print(f"베스트 조회 실패: {name} - {str(e)[:100]}")
             continue
-        taken = {p["productId"] for _, _, p, _ in picked}
+        taken = {p["productId"] for rows_ in lists for _, _, p, _ in rows_}
         fresh = []
         for rank, p in enumerate(rows, 1):
             pid = p.get("productId")
@@ -149,10 +152,14 @@ def best_products(count):
             elif len(posts) < PER_PRODUCT:
                 again.append((len(posts), max(posts)[0], (name, rank, p, [k for _, k in posts])))
         if fresh:
-            picked.append(fresh[0])
-        if len(picked) >= count:
+            lists.append(fresh)
+        if len(lists) >= count:
             break
         time.sleep(1)
+    picked = []
+    while any(lists) and len(picked) < count:  # 카테고리를 번갈아 순위 높은 것부터
+        picked += [rows_.pop(0) for rows_ in lists if rows_]
+    picked = picked[:count]
     again.sort(key=lambda x: x[:2])
     return (picked + [x[2] for x in again])[:count]
 
@@ -211,9 +218,14 @@ def make_single(category, rank, p, used=()):
                      category=category, extra={"single": True, "badge": badge, "product_id": int(p["productId"])})
 
 
+# 딥시크가 지시문을 글에 옮겨 적은 문장
+LEAK = re.compile(r"[^.?!\n\"]*상품명에 없는[^.?!\n\"]*[.?!][ \t]*")
+
+
 def clean(text):
     """Liquid 문법과 HTML 태그가 섞여 들어오지 않게 한다."""
-    return re.sub(r"\{\{|\}\}|\{%|%\}|<[^>]*>", "", str(text)).strip()
+    text = re.sub(r"\{\{|\}\}|\{%|%\}|<[^>]*>", "", str(text))
+    return LEAK.sub("", text).strip()
 
 
 def slugify(text):
@@ -254,11 +266,12 @@ def save_post(keyword, items, data, category="추천", extra=None):
     guide = re.sub(r"^# ", "## ", clean(data["guide"]), flags=re.M)
     path = POSTS_DIR / f"{now:%Y-%m-%d}-{slugify(keyword)}.md"
     n = 2
-    while path.exists():
-        path = POSTS_DIR / f"{now:%Y-%m-%d}-{slugify(keyword)}-{n}.md"
-        n += 1
-    POSTS_DIR.mkdir(exist_ok=True)
-    path.write_text(f"---\n{yaml}\n---\n\n{clean(data['intro'])}\n\n{guide}\n", encoding="utf-8")
+    with SAVE_LOCK:
+        while path.exists():
+            path = POSTS_DIR / f"{now:%Y-%m-%d}-{slugify(keyword)}-{n}.md"
+            n += 1
+        POSTS_DIR.mkdir(exist_ok=True)
+        path.write_text(f"---\n{yaml}\n---\n\n{clean(data['intro'])}\n\n{guide}\n", encoding="utf-8")
     return path
 
 
@@ -319,13 +332,17 @@ def main():
             print(f"실패: {keyword} - {type(e).__name__}: {str(e)[:200]}")
 
     picked = best_products(args.best) if args.best else []
-    for category, rank, p, used in picked:
+    def one(job):
+        category, rank, p, used = job
         try:
-            path = make_single(category, rank, p, used)
-            made += 1
-            print(f"저장: {path.name}")
+            print(f"저장: {make_single(category, rank, p, used).name}")
+            return 1
         except Exception as e:  # noqa: BLE001
             print(f"실패: {p.get('productName', '')[:40]} - {type(e).__name__}: {str(e)[:200]}")
+            return 0
+
+    with ThreadPoolExecutor(max_workers=5) as pool:  # 딥시크 호출을 동시에
+        made += sum(pool.map(one, picked))
 
     print(f"생성 {made}/{len(todo) + len(picked)}")
     if args.push and made:
