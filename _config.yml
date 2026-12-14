@@ -27,5 +27,6 @@ exclude:
   - Gemfile.lock
   - generate_post.py
   - keywords.txt
+  - auto.log
   - vendor/
   - __pycache__/

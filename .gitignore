@@ -4,4 +4,5 @@ Gemfile.lock
 vendor/
 __pycache__/
 .env*
+auto.log
 .claude/

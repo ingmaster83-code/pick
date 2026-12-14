@@ -2,6 +2,7 @@
 쿠팡 파트너스 상품 글 자동 생성기 (pick.wooahouse.com)
 
   python generate_post.py --best 5                 # 쿠팡 베스트 상품 5개, 상품마다 글 1개 (권장)
+  python generate_post.py --auto                   # 1개 만들고 바로 업로드 (예약 작업용, 기록은 auto.log)
   python generate_post.py "무선 청소기"            # 키워드 1개 (상품 5개 비교 글)
   python generate_post.py "가습기" "전기포트"       # 여러 개
   python generate_post.py --batch 5                # keywords.txt 에서 아직 안 쓴 것 5개
@@ -32,6 +33,8 @@ sys.path.insert(0, str(BASE_DIR.parent / "wooafamily" / "collect" / "deal"))
 import coupang_links as cl  # noqa: E402  (서명·호출 코드 재사용)
 from coupang_phones import final_image  # noqa: E402
 
+PER_PRODUCT = 3  # 같은 상품으로 쓰는 글의 최대 수 (검색어·관점을 바꿔 가며)
+ANGLES = ["처음 사는 사람의 고민 해결", "이미 쓰던 것을 바꾸려는 사람", "선물이나 가족용으로 고르는 사람"]
 PRODUCTS = 5  # 글 하나에 넣는 상품 수
 
 
@@ -109,43 +112,52 @@ CATS = [(1014, "생활용품"), (1013, "주방용품"), (1016, "가전·디지�
         (1029, "반려동물"), (1011, "출산·유아동"), (1010, "뷰티")]
 
 
-def used_products():
-    found = set()
+def product_history():
+    """{상품ID: [(작성시각, 검색어)]}"""
+    found = {}
     for post in POSTS_DIR.glob("*.md"):
-        m = re.search(r"^product_id: (\d+)$", post.read_text(encoding="utf-8"), re.M)
+        text = post.read_text(encoding="utf-8")
+        m = re.search(r"^product_id: (\d+)$", text, re.M)
         if m:
-            found.add(int(m.group(1)))
+            kw = json.loads(re.search(r'^keyword: (".*")$', text, re.M).group(1))
+            when = json.loads(re.search(r'^date: (".*")$', text, re.M).group(1))
+            found.setdefault(int(m.group(1)), []).append((when, kw))
     return found
 
 
 def best_products(count):
-    """카테고리를 돌아가며, 아직 글이 없는 베스트 상품을 순위 높은 것부터 고른다."""
-    done, lists = used_products(), []
-    for cid, name in CATS:
+    """새 상품을 먼저 고른다. 새 상품이 없으면 글이 적고 오래된 상품을 다시 고른다."""
+    history = product_history()
+    start = sum(len(v) for v in history.values()) % len(CATS)  # 카테고리를 돌아가며
+    order = CATS[start:] + CATS[:start]
+    picked, again = [], []
+    for cid, name in order:
         try:
             rows = cl._call("GET", cl.BASE + f"/products/bestcategories/{cid}", "limit=30").get("data") or []
         except Exception as e:  # noqa: BLE001
             print(f"베스트 조회 실패: {name} - {str(e)[:100]}")
             continue
-        fresh = [(name, rank, p) for rank, p in enumerate(rows, 1)
-                 if p.get("productId") not in done and not cl.SKIP.search(p.get("productName", ""))]
+        taken = {p["productId"] for _, _, p, _ in picked}
+        fresh = []
+        for rank, p in enumerate(rows, 1):
+            pid = p.get("productId")
+            if not pid or pid in taken or cl.SKIP.search(p.get("productName", "")):
+                continue
+            posts = history.get(int(pid), [])
+            if not posts:
+                fresh.append((name, rank, p, []))
+            elif len(posts) < PER_PRODUCT:
+                again.append((len(posts), max(posts)[0], (name, rank, p, [k for _, k in posts])))
         if fresh:
-            lists.append(fresh)
-        if len(lists) >= count:
+            picked.append(fresh[0])
+        if len(picked) >= count:
             break
         time.sleep(1)
-    picked = []
-    while lists and len(picked) < count:
-        for rows in list(lists):
-            picked.append(rows.pop(0))
-            if not rows:
-                lists.remove(rows)
-            if len(picked) == count:
-                break
-    return picked
+    again.sort(key=lambda x: x[:2])
+    return (picked + [x[2] for x in again])[:count]
 
 
-def write_single(name, category, rank):
+def write_single(name, category, rank, used=()):
     prompt = f"""당신은 구매 전환이 잘 되는 상품 소개 글을 쓰는 한국어 카피라이터입니다.
 상품명: {name}
 분류: {category} (쿠팡 카테고리 베스트 {rank}위)
@@ -174,10 +186,14 @@ def write_single(name, category, rank):
  "picks": ["이 상품을 한두 문장으로 추천하는 말 (1개). 상품명은 다시 쓰지 말 것"],
  "faq": [{{"q": "질문", "a": "답변"}}, {{"q": "질문", "a": "답변"}}, {{"q": "질문", "a": "답변"}}]
 }}"""
+    if used:
+        prompt += (f"\n\n이 상품은 다음 검색어로 이미 글을 썼습니다: {', '.join(used)}\n"
+                   f"겹치지 않는 새 검색어를 고르고, 이번에는 '{ANGLES[len(used) % len(ANGLES)]}' 관점으로 "
+                   "제목·도입·소제목 내용을 새로 씁니다.")
     return ask_deepseek(prompt, 1)
 
 
-def make_single(category, rank, p):
+def make_single(category, rank, p, used=()):
     item = {
         "name": p["productName"].strip(),
         "price": int(p.get("productPrice") or 0),
@@ -186,9 +202,12 @@ def make_single(category, rank, p):
         "rocket": bool(p.get("isRocket")),
         "free": bool(p.get("isFreeShipping")),
     }
-    data = write_single(item["name"], category, rank)
+    data = write_single(item["name"], category, rank, used)
     badge = f"쿠팡 {category} 베스트 {rank}위"
-    return save_post(clean(data.get("keyword") or item["name"][:30]), [item], data,
+    keyword = clean(data.get("keyword") or item["name"][:30])
+    if keyword in used:
+        raise ValueError(f"이미 쓴 검색어를 다시 골랐음: {keyword}")
+    return save_post(keyword, [item], data,
                      category=category, extra={"single": True, "badge": badge, "product_id": int(p["productId"])})
 
 
@@ -234,16 +253,28 @@ def save_post(keyword, items, data, category="추천", extra=None):
     yaml = "\n".join(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in front.items())
     guide = re.sub(r"^# ", "## ", clean(data["guide"]), flags=re.M)
     path = POSTS_DIR / f"{now:%Y-%m-%d}-{slugify(keyword)}.md"
+    n = 2
+    while path.exists():
+        path = POSTS_DIR / f"{now:%Y-%m-%d}-{slugify(keyword)}-{n}.md"
+        n += 1
     POSTS_DIR.mkdir(exist_ok=True)
     path.write_text(f"---\n{yaml}\n---\n\n{clean(data['intro'])}\n\n{guide}\n", encoding="utf-8")
     return path
 
 
+def git(*args):
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # 예약 실행 때 창이 뜨지 않게
+    r = subprocess.run(["git", "-C", str(BASE_DIR), *args], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", creationflags=flags, timeout=180)
+    if r.returncode:
+        raise RuntimeError(f"git {args[0]} 실패: {r.stderr.strip()[-300:]}")
+
+
 def push(count):
-    repo = str(BASE_DIR)
-    subprocess.run(["git", "-C", repo, "add", "_posts"], check=True)
-    subprocess.run(["git", "-C", repo, "commit", "-m", f"Add {count} posts {datetime.date.today()}"], check=True)
-    subprocess.run(["git", "-C", repo, "push"], check=True)
+    git("add", "_posts")
+    git("commit", "-m", f"Add {count} posts {datetime.date.today()}")
+    git("pull", "--rebase", "--autostash")
+    git("push")
 
 
 def main():
@@ -252,7 +283,12 @@ def main():
     parser.add_argument("--batch", type=int, help="keywords.txt 에서 N개")
     parser.add_argument("--push", action="store_true", help="생성 후 GitHub 업로드")
     parser.add_argument("--best", type=int, help="쿠팡 베스트 상품 N개를 상품별 글로")
+    parser.add_argument("--auto", action="store_true", help="1개 생성 후 업로드 (예약 작업용)")
     args = parser.parse_args()
+    if args.auto:
+        args.best, args.push = 1, True
+        sys.stdout = sys.stderr = open(BASE_DIR / "auto.log", "a", encoding="utf-8", buffering=1)
+        print(f"--- {datetime.datetime.now():%Y-%m-%d %H:%M}")
 
     cl._load_env()
     done = used_keywords()
@@ -283,9 +319,9 @@ def main():
             print(f"실패: {keyword} - {type(e).__name__}: {str(e)[:200]}")
 
     picked = best_products(args.best) if args.best else []
-    for category, rank, p in picked:
+    for category, rank, p, used in picked:
         try:
-            path = make_single(category, rank, p)
+            path = make_single(category, rank, p, used)
             made += 1
             print(f"저장: {path.name}")
         except Exception as e:  # noqa: BLE001
@@ -297,5 +333,10 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.stdout.reconfigure(encoding="utf-8")
-    main()
+    if sys.stdout:  # pythonw 로 실행하면 None
+        sys.stdout.reconfigure(encoding="utf-8")
+    try:
+        main()
+    except Exception as e:  # noqa: BLE001
+        print(f"중단: {type(e).__name__}: {str(e)[:300]}")
+        sys.exit(1)
