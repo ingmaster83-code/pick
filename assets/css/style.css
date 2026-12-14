@@ -512,7 +512,6 @@ img { max-width: 100%; height: auto; }
 
 /* ===== 상품 글 ===== */
 .partner-note { color: #6B7280; font-size: .78rem; margin: 0 0 14px; }
-.partner-note.bottom { margin: 28px 0 0; }
 .table-wrap { overflow-x: auto; }
 .compare { width: 100%; border-collapse: collapse; font-size: .88rem; }
 .compare th, .compare td { border: 1px solid #E5E7EB; padding: 8px 10px; text-align: left; }
