@@ -1,0 +1,7 @@
+{%- assign n = include.n -%}
+{%- assign a = n | divided_by: 1000000 -%}
+{%- assign b = n | divided_by: 1000 | modulo: 1000 -%}
+{%- assign c = n | modulo: 1000 -%}
+{%- if a > 0 -%}{{ a }},{{ b | prepend: '00' | slice: -3, 3 }},{{ c | prepend: '00' | slice: -3, 3 }}
+{%- elsif b > 0 -%}{{ b }},{{ c | prepend: '00' | slice: -3, 3 }}
+{%- else -%}{{ c }}{%- endif -%}원

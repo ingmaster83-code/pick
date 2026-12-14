@@ -1,0 +1,83 @@
+---
+layout: default
+---
+<div class="home-header">
+  <h1 class="home-title">우아하우스 추천 상품 가이드</h1>
+  <p class="home-desc">고르는 기준과 상품 비교를 한눈에</p>
+</div>
+
+<p class="partner-note">이 포스팅은 쿠팡 파트너스 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.</p>
+
+<ul class="post-list">
+  {% for post in paginator.posts %}
+  <li class="post-card">
+    <h2><a href="{{ post.url | relative_url }}">{{ post.title }}</a></h2>
+    <div class="post-meta">
+      <time datetime="{{ post.date | date_to_xmlschema }}">{{ post.date | date: "%Y년 %m월 %d일" }}</time>
+      {% if post.categories.first %}
+      <span class="meta-sep">·</span>
+      <span class="post-category">{{ post.categories.first }}</span>
+      {% endif %}
+    </div>
+    {% if post.description %}
+    <p class="post-excerpt">{{ post.description | truncate: 120 }}</p>
+    {% elsif post.excerpt %}
+    <p class="post-excerpt">{{ post.excerpt | strip_html | truncate: 120 }}</p>
+    {% endif %}
+    {% if post.tags.size > 0 %}
+    <div class="post-tags">
+      {% for tag in post.tags limit: 4 %}
+      <span class="tag">{{ tag }}</span>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+
+{% if paginator.total_pages > 1 %}
+<nav class="pagination" aria-label="페이지 이동">
+  {% if paginator.previous_page %}
+    {% if paginator.previous_page == 1 %}
+    <a href="{{ '/' | relative_url }}">&laquo; 이전</a>
+    {% else %}
+    <a href="{{ site.paginate_path | replace: ':num', paginator.previous_page | relative_url }}">&laquo; 이전</a>
+    {% endif %}
+  {% else %}
+  <span class="disabled">&laquo; 이전</span>
+  {% endif %}
+
+  {%- assign cur = paginator.page -%}
+  {%- assign total = paginator.total_pages -%}
+  {%- assign win_start = cur | minus: 2 -%}
+  {%- assign win_end = cur | plus: 2 -%}
+  {%- if win_start < 1 -%}{%- assign win_start = 1 -%}{%- endif -%}
+  {%- if win_end > total -%}{%- assign win_end = total -%}{%- endif -%}
+  {%- assign last_shown = 0 -%}
+  {%- for page_num in (1..total) -%}
+    {%- assign show_this = false -%}
+    {%- if page_num == 1 or page_num == total -%}{%- assign show_this = true -%}{%- endif -%}
+    {%- if page_num >= win_start and page_num <= win_end -%}{%- assign show_this = true -%}{%- endif -%}
+    {%- if show_this -%}
+      {%- assign gap = page_num | minus: last_shown -%}
+      {%- if last_shown != 0 and gap > 1 -%}
+      <span class="pg-ellipsis">…</span>
+      {%- endif -%}
+      {%- if page_num == cur -%}
+      <span class="current">{{ page_num }}</span>
+      {%- elsif page_num == 1 -%}
+      <a href="{{ '/' | relative_url }}">{{ page_num }}</a>
+      {%- else -%}
+      <a href="{{ site.paginate_path | replace: ':num', page_num | relative_url }}">{{ page_num }}</a>
+      {%- endif -%}
+      {%- assign last_shown = page_num -%}
+    {%- endif -%}
+  {%- endfor -%}
+
+  {% if paginator.next_page %}
+  <a href="{{ site.paginate_path | replace: ':num', paginator.next_page | relative_url }}">다음 &raquo;</a>
+  {% else %}
+  <span class="disabled">다음 &raquo;</span>
+  {% endif %}
+</nav>
+{% endif %}

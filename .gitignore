@@ -1,0 +1,7 @@
+_site/
+.jekyll-cache/
+Gemfile.lock
+vendor/
+__pycache__/
+.env*
+.claude/

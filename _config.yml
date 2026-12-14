@@ -1,0 +1,31 @@
+title: 우아하우스 픽
+description: >-
+  생활용품·가전·주방용품을 고르는 기준과 상품 비교를 정리한 구매 가이드.
+url: "https://pick.wooahouse.com"
+baseurl: ""
+lang: ko
+timezone: Asia/Seoul
+author: WooaHouse
+
+markdown: kramdown
+kramdown:
+  input: GFM
+  hard_wrap: false
+permalink: /:year/:month/:title/
+
+plugins:
+  - jekyll-sitemap
+  - jekyll-paginate
+  - jekyll-seo-tag
+  - jekyll-feed
+
+paginate: 10
+paginate_path: "/page:num/"
+
+exclude:
+  - Gemfile
+  - Gemfile.lock
+  - generate_post.py
+  - keywords.txt
+  - vendor/
+  - __pycache__/
