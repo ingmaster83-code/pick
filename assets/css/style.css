@@ -511,7 +511,8 @@ img { max-width: 100%; height: auto; }
 .post-body img { max-width: 100%; height: auto; border-radius: 10px; border: 1px solid #E5E7EB; margin: 8px 0 18px; display: block; }
 
 /* ===== 상품 글 ===== */
-.partner-note { background: #FFF7ED; border: 1px solid #FED7AA; color: #9A3412; border-radius: 10px; padding: 10px 14px; font-size: .85rem; margin: 0 0 24px; }
+.partner-note { color: #6B7280; font-size: .78rem; margin: 0 0 14px; }
+.partner-note.bottom { margin: 28px 0 0; }
 .table-wrap { overflow-x: auto; }
 .compare { width: 100%; border-collapse: collapse; font-size: .88rem; }
 .compare th, .compare td { border: 1px solid #E5E7EB; padding: 8px 10px; text-align: left; }
