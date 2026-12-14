@@ -89,7 +89,7 @@ def write_article(keyword, items):
 
 
 def ask_deepseek(prompt, count):
-    key = os.environ.get("DEEPSEEK_API_KEY") or DEEPSEEK_KEY_PATH.read_text(encoding="utf-8").strip()
+    key = os.environ.get("DEEPSEEK_API_KEY", "").strip() or DEEPSEEK_KEY_PATH.read_text(encoding="utf-8").strip()
     resp = requests.post(
         "https://api.deepseek.com/chat/completions",
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
