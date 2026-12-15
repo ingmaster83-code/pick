@@ -1,4 +1,5 @@
-{% for p in page.products %}
+{% assign list = page.products %}{% if page.compare %}{% assign list = page.products | slice: 0, 1 %}{% endif %}
+{% for p in list %}
 <section class="product-card" id="product-{{ forloop.index }}">
   <a class="product-img" href="{{ p.url | escape }}" target="_blank" rel="sponsored nofollow noopener">
     <img src="{{ p.image | escape }}" alt="{{ p.name | escape }}" loading="lazy">

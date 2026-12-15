@@ -1,4 +1,6 @@
-{% if page.single %}
+{% if page.compare %}
+{% include compare.html %}
+{% elsif page.single %}
 {% include cards.html %}
 <p class="price-note">순위·가격·배송 정보는 {{ page.price_date }} 기준이며 바뀔 수 있습니다.</p>
 {% else %}

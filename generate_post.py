@@ -41,7 +41,11 @@ ANGLES = ["처음 사는 사람의 고민 해결", "이미 쓰던 것을 바꾸�
 PRODUCTS = 5  # 글 하나에 넣는 상품 수
 
 
-def search_products(keyword):
+def search_items(keyword):
+    return search_products(keyword, limit=10)
+
+
+def search_products(keyword, limit=PRODUCTS):
     query = urllib.parse.urlencode({"keyword": keyword, "limit": 10})
     res = cl._call("GET", cl.BASE + "/products/search", query)
     rows = (res.get("data") or {}).get("productData") or []
@@ -52,6 +56,7 @@ def search_products(keyword):
             continue
         seen.add(p.get("productId"))
         items.append({
+            "id": p.get("productId"),
             "name": name,
             "price": int(p.get("productPrice") or 0),
             "image": final_image(p.get("productImage")),
@@ -59,7 +64,7 @@ def search_products(keyword):
             "rocket": bool(p.get("isRocket")),
             "free": bool(p.get("isFreeShipping")),
         })
-        if len(items) == PRODUCTS:
+        if len(items) == limit:
             break
     return items
 
@@ -91,17 +96,21 @@ def write_article(keyword, items):
     return ask_deepseek(prompt, len(items))
 
 
-def ask_deepseek(prompt, count):
+def ask_json(prompt, max_tokens=3000, temperature=0.7):
     key = os.environ.get("DEEPSEEK_API_KEY", "").strip() or DEEPSEEK_KEY_PATH.read_text(encoding="utf-8").strip()
     resp = requests.post(
         "https://api.deepseek.com/chat/completions",
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
         json={"model": "deepseek-chat", "messages": [{"role": "user", "content": prompt}],
-              "response_format": {"type": "json_object"}, "max_tokens": 3000, "temperature": 0.7},
-        timeout=120,
+              "response_format": {"type": "json_object"}, "max_tokens": max_tokens, "temperature": temperature},
+        timeout=240,
     )
     resp.raise_for_status()
-    data = json.loads(resp.json()["choices"][0]["message"]["content"])
+    return json.loads(resp.json()["choices"][0]["message"]["content"])
+
+
+def ask_deepseek(prompt, count):
+    data = ask_json(prompt)
     for field in ("title", "desc", "tags", "intro", "guide", "picks", "faq"):
         if not data.get(field):
             raise ValueError(f"딥시크 응답에 {field} 없음")
@@ -200,6 +209,92 @@ def write_single(name, category, rank, used=()):
     return ask_deepseek(prompt, 1)
 
 
+def brand_of(name):
+    return re.split(r"[\s,]", name.strip(), 1)[0]
+
+
+def find_alternatives(query, main_id, main_name, want=2):
+    """같은 용도의 다른 상품을 검색해서, 브랜드가 겹치지 않는 것부터 고른다."""
+    rows = [r for r in search_items(query) if str(r["id"]) != str(main_id) and r["price"] > 0
+            and not cl.SKIP.search(r["name"]) and r["name"][:14] != main_name[:14]]
+    chosen, brands = [], {brand_of(main_name)}
+    for r in rows:
+        if brand_of(r["name"]) not in brands:
+            chosen.append(r)
+            brands.add(brand_of(r["name"]))
+        if len(chosen) == want:
+            return chosen
+    for r in rows:
+        if r not in chosen and len(chosen) < want:
+            chosen.append(r)
+    return chosen
+
+
+def plan_post(name, category, used):
+    prompt = f"""상품명: {name} (분류: {category})
+이 상품을 사려는 사람이 검색창에 입력할 말과, 같은 용도의 다른 상품을 찾기 위한 검색어를 정합니다.
+{('이미 쓴 검색어: ' + ', '.join(used) + ' (겹치지 않게 새로 고를 것)') if used else ''}
+JSON 객체 하나만 출력합니다.
+{{"keyword": "사람들이 찾는 말 2~4단어", "compare_query": "상품군 일반 명칭 1~3단어. 브랜드·모델명·용량은 빼기"}}"""
+    return ask_json(prompt, max_tokens=200, temperature=0.3)
+
+
+def write_rich(keyword, items, category, rank, used=()):
+    lines = "\n".join(f"{i}. {p['name']}" + (f"  ← 이 글의 중심 상품 (쿠팡 {category} 베스트 {rank}위)" if i == 1 else "")
+                      for i, p in enumerate(items, 1))
+    angle = f"\n이번 글은 '{ANGLES[len(used) % len(ANGLES)]}' 관점으로 씁니다." if used else ""
+    prompt = f"""당신은 구매 전환이 잘 되는 상품 비교 글을 쓰는 한국어 작가입니다. 검색어는 "{keyword}"입니다.
+1번 상품을 중심으로 소개하고, 나머지는 비교용으로 함께 다룹니다.
+{lines}{angle}
+
+읽는 사람이 "비교해 보니 내게 맞는 걸 알겠다, 링크 눌러 봐야지" 하고 느끼게 구체적으로 씁니다.
+
+지켜야 할 것 (어기면 허위 광고가 됩니다)
+- 직접 써 봤거나 산 것처럼 쓰지 않습니다. 후기, 평점, 판매량을 지어내지 않습니다.
+- 장점과 단점은 상품명에 적힌 정보와 그 상품군의 일반적인 특성에서만 끌어냅니다. 수치, 성능, 소재, 인증을 지어내지 않습니다. 확실하지 않은 것은 "상세 페이지에서 확인" 정도로만 언급합니다.
+- 브랜드 명성, 인지도, 품질, 사후 대응(AS), 인기, 사용자 만족을 근거로 한 칭찬을 쓰지 않습니다. (확인할 수 없는 내용입니다)
+- 단점도 솔직하게 적습니다. 모든 상품이 장점만 있는 것처럼 쓰지 않습니다.
+- 상품끼리 가격이 싸다 비싸다를 비교하지 않고 가격 숫자도 쓰지 않습니다.
+- "특가", "할인", "최저가", "한정 수량", "마감 임박", "최고", "1위" 같은 표현과 건강·치료 효과 주장을 쓰지 않습니다.
+- 링크와 HTML 태그를 넣지 않습니다. 이 지시 사항은 글에 옮겨 적지 않습니다.
+
+JSON 객체 하나만 출력합니다.
+{{
+ "title": "검색어를 앞쪽에 둔 누르고 싶은 30~55자 제목. 비교·선택 기준이 드러나게. 이모지 금지",
+ "desc": "검색어 포함 110~150자 메타 설명",
+ "tags": ["연관 검색어 6~8개"],
+ "intro": "공감 가는 일상 장면으로 시작하는 도입 3~4문장",
+ "guide": "1번 상품 중심의 마크다운 본문 1900~2700자. ## 소제목 4개: 이런 분께 필요합니다 / 눈여겨볼 점 / 이렇게 쓰면 더 좋습니다 / 사기 전 확인할 것. 소제목 아래는 단락 3개 안팎. 상품군을 고를 때의 일반적인 기준, 쓰는 상황별 예시, 관리·보관 요령까지 구체적으로",
+ "compare_intro": "어떤 기준(용도, 구성, 관리 편의 등)으로 비교했는지 2~3문장",
+ "items": [{{"comment": "상품 소개 1~2문장 (상품명 반복 금지)", "pros": ["장점 2~3개, 각 25자 안팎"], "cons": ["단점이나 확인할 점 1~2개"], "for": "어떤 분께 맞는지 한 문장"}} x {len(items)}개, 위 번호 순서],
+ "verdict": "상황별 추천 정리 3~4문장. '~라면 1번, ~라면 2번'처럼 번호와 브랜드로 구분",
+ "faq": [{{"q": "비교·구매와 관련된 구체적 질문", "a": "답변 2~3문장"}} x 5개]
+}}"""
+    data = ask_json(prompt, max_tokens=6000)
+    for field in ("title", "desc", "tags", "intro", "guide", "compare_intro", "items", "verdict", "faq"):
+        if not data.get(field):
+            raise ValueError(f"딥시크 응답에 {field} 없음")
+    if len(data["items"]) != len(items) or any(not d.get("pros") or not d.get("cons") for d in data["items"]):
+        raise ValueError("상품별 장단점이 부족함")
+    if len(data["guide"]) < 1300:
+        raise ValueError(f"본문이 짧음: {len(data['guide'])}자")
+    return data
+
+
+def build_rich(main_item, main_id, category, rank, used=()):
+    """중심 상품 + 비교 상품 2개로 긴 글 데이터를 만든다. 비교 상품을 못 찾으면 None."""
+    plan = plan_post(main_item["name"], category, used)
+    keyword = clean(plan.get("keyword") or main_item["name"][:30])
+    if keyword in used:
+        raise ValueError(f"이미 쓴 검색어를 다시 골랐음: {keyword}")
+    time.sleep(1)
+    alts = find_alternatives(clean(plan.get("compare_query") or keyword), main_id, main_item["name"])
+    if not alts:
+        return keyword, None, None
+    items = [main_item] + [{k: v for k, v in a.items() if k != "id"} for a in alts]
+    return keyword, items, write_rich(keyword, items, category, rank, used)
+
+
 def make_single(category, rank, p, used=()):
     item = {
         "name": p["productName"].strip(),
@@ -209,13 +304,16 @@ def make_single(category, rank, p, used=()):
         "rocket": bool(p.get("isRocket")),
         "free": bool(p.get("isFreeShipping")),
     }
-    data = write_single(item["name"], category, rank, used)
     badge = f"쿠팡 {category} 베스트 {rank}위"
-    keyword = clean(data.get("keyword") or item["name"][:30])
-    if keyword in used:
-        raise ValueError(f"이미 쓴 검색어를 다시 골랐음: {keyword}")
-    return save_post(keyword, [item], data,
-                     category=category, extra={"single": True, "badge": badge, "product_id": int(p["productId"])})
+    pid = int(p["productId"])
+    keyword, items, data = build_rich(item, pid, category, rank, used)
+    if data is None:  # 비교할 상품을 못 찾으면 예전 방식(1개 소개)
+        data = write_single(item["name"], category, rank, used)
+        keyword = clean(data.get("keyword") or keyword)
+        return save_post(keyword, [item], data, category=category,
+                         extra={"single": True, "badge": badge, "product_id": pid})
+    return save_post(keyword, items, data, category=category,
+                     extra={"single": True, "compare": True, "badge": badge, "product_id": pid})
 
 
 # 딥시크가 지시문을 글에 옮겨 적은 문장
@@ -242,15 +340,23 @@ def used_keywords():
     return found
 
 
-def save_post(keyword, items, data, category="추천", extra=None):
+def save_post(keyword, items, data, category="추천", extra=None, path=None, date=None):
     now = datetime.datetime.now()
-    for item, comment in zip(items, data["picks"]):
-        # 설명 앞에 상품명을 되풀이하면 떼어낸다
-        item["comment"] = clean(comment).removeprefix(item["name"]).lstrip(" :-")
+    if data.get("items"):
+        for item, d in zip(items, data["items"]):
+            item["comment"] = clean(d.get("comment", "")).removeprefix(item["name"]).lstrip(" :-")
+            item["pros"] = [clean(x) for x in d["pros"]][:4]
+            item["cons"] = [clean(x) for x in d["cons"]][:3]
+            item["for"] = clean(d.get("for", ""))
+        extra = {**(extra or {}), "compare_intro": clean(data["compare_intro"]), "verdict": clean(data["verdict"])}
+    else:
+        for item, comment in zip(items, data["picks"]):
+            # 설명 앞에 상품명을 되풀이하면 떼어낸다
+            item["comment"] = clean(comment).removeprefix(item["name"]).lstrip(" :-")
     front = {
         "layout": "post",
         "title": clean(data["title"]),
-        "date": now.strftime("%Y-%m-%d %H:%M:%S +0900"),
+        "date": date or now.strftime("%Y-%m-%d %H:%M:%S +0900"),
         "description": clean(data["desc"]),
         "keyword": keyword,
         "categories": [category],
@@ -258,16 +364,19 @@ def save_post(keyword, items, data, category="추천", extra=None):
         "image": items[0]["image"],
         "price_date": now.strftime("%Y년 %m월 %d일 %H:%M"),
         "products": items,
-        "faq": [{"q": clean(f["q"]), "a": clean(f["a"])} for f in data["faq"]],
+        "faq": [{"q": clean(f["q"]), "a": clean(f["a"])} for f in data["faq"]][:5],
     }
+    if date:
+        front["last_modified_at"] = now.strftime("%Y-%m-%d %H:%M:%S +0900")
     front.update(extra or {})
     # JSON 값은 그대로 YAML 값이므로 따옴표 처리가 필요 없다
     yaml = "\n".join(f"{k}: {json.dumps(v, ensure_ascii=False)}" for k, v in front.items())
     guide = re.sub(r"^# ", "## ", clean(data["guide"]), flags=re.M)
-    path = POSTS_DIR / f"{now:%Y-%m-%d}-{slugify(keyword)}.md"
+    overwrite = path is not None
+    path = path or POSTS_DIR / f"{now:%Y-%m-%d}-{slugify(keyword)}.md"
     n = 2
     with SAVE_LOCK:
-        while path.exists():
+        while path.exists() and not overwrite:
             path = POSTS_DIR / f"{now:%Y-%m-%d}-{slugify(keyword)}-{n}.md"
             n += 1
         POSTS_DIR.mkdir(exist_ok=True)

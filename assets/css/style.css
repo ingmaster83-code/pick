@@ -526,3 +526,14 @@ img { max-width: 100%; height: auto; }
 .post-body .product-info .cta-btn { color: #fff; text-decoration: none; background: var(--green); display: inline-block; padding: 10px 18px; border-radius: 8px; }
 @media (max-width: 640px) { .product-card { flex-direction: column; align-items: center; } }
 .badge { display: inline-block; background: #EF4444; color: #fff; font-size: .75rem; font-weight: 700; border-radius: 6px; padding: 3px 9px; margin-bottom: 6px; }
+
+.badge.sub { background: #6B7280; }
+.compare-card .product-info p { margin: 6px 0; }
+.proscons { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 10px 0; font-size: .88rem; }
+.proscons ul { list-style: none; margin: 0; padding: 10px 12px; border-radius: 10px; }
+.proscons li { margin: 4px 0; padding-left: 1.3em; position: relative; }
+.pros { background: #ECFDF5; }
+.pros li::before { content: "＋"; position: absolute; left: 0; color: #059669; font-weight: 700; }
+.cons { background: #FEF2F2; }
+.cons li::before { content: "－"; position: absolute; left: 0; color: #DC2626; font-weight: 700; }
+@media (max-width: 640px) { .proscons { grid-template-columns: 1fr; } }
