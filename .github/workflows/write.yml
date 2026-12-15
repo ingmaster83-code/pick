@@ -2,8 +2,15 @@ name: Write one post
 
 on:
   schedule:
-    - cron: "7 * * * *"   # 매시 7분 (정각은 GitHub 예약이 많이 밀린다)
+    # GitHub 예약 실행은 자주 건너뛰므로 10분마다 깨우고,
+    # 마지막 글 이후 55분이 지났을 때만 글을 쓴다 (결과적으로 시간당 1개)
+    - cron: "*/10 * * * *"
   workflow_dispatch:
+    inputs:
+      force:
+        description: "시간 간격과 상관없이 지금 쓰기"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -22,22 +29,25 @@ jobs:
       COUPANG_SECRET_KEY: ${{ secrets.COUPANG_SECRET_KEY }}
       DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
     steps:
-      - name: Check keys
-        id: keys
-        run: |
-          if [ -n "$COUPANG_ACCESS_KEY" ] && [ -n "$COUPANG_SECRET_KEY" ] && [ -n "$DEEPSEEK_API_KEY" ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::키(secrets)가 없어 건너뜁니다"
-          fi
       - uses: actions/checkout@v4
-        if: steps.keys.outputs.ready
+      - name: Check keys and timing
+        id: due
+        run: |
+          if [ -z "$COUPANG_ACCESS_KEY" ] || [ -z "$COUPANG_SECRET_KEY" ] || [ -z "$DEEPSEEK_API_KEY" ]; then
+            echo "::warning::키(secrets)가 없어 건너뜁니다"; exit 0
+          fi
+          last=$(grep -h '^date:' _posts/*.md | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8}' | sort | tail -1)
+          age=$(( $(date +%s) - $(date -d "$last" +%s) ))
+          echo "마지막 글 $last (${age}초 전)"
+          if [ "${{ inputs.force }}" = "true" ] || [ "$age" -ge 3300 ]; then
+            echo "due=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-python@v5
-        if: steps.keys.outputs.ready
+        if: steps.due.outputs.due
         with:
           python-version: "3.12"
       - name: Write and push
-        if: steps.keys.outputs.ready
+        if: steps.due.outputs.due
         run: |
           pip install -q requests
           git config user.name "pick-bot"
@@ -45,7 +55,7 @@ jobs:
           python generate_post.py --best 1 --push
       # 봇이 올린 커밋은 배포를 자동으로 시작하지 않으므로 직접 부른다
       - name: Deploy
-        if: steps.keys.outputs.ready
+        if: steps.due.outputs.due
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run deploy.yml --ref main
